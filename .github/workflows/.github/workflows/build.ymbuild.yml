@@ -1,0 +1,132 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create main.py
+        run: |
+          cat > main.py << 'EOF'
+          import flet as ft
+          from yt_dlp import YoutubeDL
+          import threading
+          import os
+
+          def main(page: ft.Page):
+              page.title = "تنزيل الفيديوهات"
+              page.rtl = True
+              page.padding = 20
+              page.scroll = ft.ScrollMode.AUTO
+
+              save_dir = "/storage/emulated/0/Download"
+              if not os.path.exists(save_dir):
+                  save_dir = os.getcwd()
+
+              url = ft.TextField(label="رابط الفيديو")
+              quality = ft.Dropdown(
+                  label="الجودة",
+                  value="best",
+                  options=[
+                      ft.dropdown.Option("best", "أعلى جودة"),
+                      ft.dropdown.Option("worst", "أقل جودة"),
+                      ft.dropdown.Option("bestaudio", "صوت فقط"),
+                  ],
+              )
+              progress = ft.ProgressBar(value=0, visible=False)
+              status = ft.Text("")
+              btn = ft.ElevatedButton("تنزيل", icon=ft.Icons.DOWNLOAD)
+
+              def hook(d):
+                  if d["status"] == "downloading":
+                      total = d.get("total_bytes") or d.get("total_bytes_estimate")
+                      if total:
+                          progress.value = d["downloaded_bytes"] / total
+                          status.value = f"جاري التنزيل... {int(progress.value * 100)}%"
+                          page.update()
+
+              def download(e):
+                  if not url.value.strip():
+                      status.value = "الرجاء إدخال الرابط"
+                      page.update()
+                      return
+
+                  def run():
+                      btn.disabled = True
+                      progress.visible = True
+                      status.value = "بدء التنزيل..."
+                      page.update()
+                      try:
+                          opts = {
+                              "format": quality.value,
+                              "outtmpl": f"{save_dir}/%(title)s.%(ext)s",
+                              "progress_hooks": [hook],
+                              "quiet": True,
+                          }
+                          with YoutubeDL(opts) as ydl:
+                              ydl.download([url.value.strip()])
+                          status.value = "✅ تم الحفظ في مجلد Download"
+                      except Exception as ex:
+                          status.value = f"❌ خطأ: {ex}"
+                      btn.disabled = False
+                      progress.visible = False
+                      page.update()
+
+                  threading.Thread(target=run, daemon=True).start()
+
+              btn.on_click = download
+
+              page.add(
+                  ft.Text("تنزيل الفيديوهات", size=24, weight=ft.FontWeight.BOLD),
+                  url,
+                  quality,
+                  btn,
+                  progress,
+                  status,
+              )
+
+          ft.app(target=main)
+          EOF
+
+      - name: Create pyproject.toml
+        run: |
+          cat > pyproject.toml << 'EOF'
+          [project]
+          name = "videodl"
+          version = "1.0.0"
+          description = "Video Downloader"
+          requires-python = ">=3.10"
+          dependencies = [
+            "flet",
+            "yt-dlp",
+          ]
+
+          [tool.flet]
+          product = "Video Downloader"
+          org = "com.myapp"
+
+          [tool.flet.android.permission]
+          "android.permission.INTERNET" = true
+          "android.permission.WRITE_EXTERNAL_STORAGE" = true
+          "android.permission.READ_EXTERNAL_STORAGE" = true
+          EOF
+
+      - uses: subosito/flutter-action@v2
+
+      - run: pip install flet
+
+      - run: flet build apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-apk
+          path: build/apk
